@@ -15,9 +15,10 @@ export function App() {
         <div className="font-mono text-xs text-muted-foreground">
           (Press <kbd>d</kbd> to toggle dark mode)
         </div>
+        <iframe src="https://example.com/"></iframe>
       </div>
     </div>
-  );
+  )
 }
 
 export default App

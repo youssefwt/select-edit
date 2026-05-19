@@ -4,7 +4,12 @@ import { InspectorOverlay } from "./InspectorOverlay"
 import { EditPanel } from "./EditPanel"
 import { useInspectorState } from "./useInspectorState"
 import { useHighlight } from "./useHighlight"
-import type { ComputedStyles, InspectorSelection } from "./types"
+import type { ComputedStyles, InspectorActivateMessage, InspectorSelectMessage, InspectorSelection } from "./types"
+import { useDraftPreview } from "./useDraftPreview"
+
+const isSandboxed =
+  window !== window.parent ||
+  new URLSearchParams(window.location.search).has("sandbox")
 
 function findInspectorEl(target: EventTarget | null): Element | null {
   let el = target as Element | null
@@ -39,9 +44,22 @@ function captureComputedStyles(el: Element): ComputedStyles {
 }
 
 export function InspectorRoot() {
-  const { mode, selection, toggleMode, selectElement, clearSelection, exitInspect } =
+  const { mode, selection, toggleMode, selectElement, clearSelection, exitInspect, setMode } =
     useInspectorState()
   const { hover, updateHover, clearHover } = useHighlight()
+  useDraftPreview(isSandboxed)
+
+  // When sandboxed, the parent drives inspect mode via postMessage.
+  useEffect(() => {
+    if (!isSandboxed) return
+    const onMessage = (e: MessageEvent) => {
+      const msg = e.data as InspectorActivateMessage
+      if (msg?.type !== "inspector:activate") return
+      setMode(msg.mode)
+    }
+    window.addEventListener("message", onMessage)
+    return () => window.removeEventListener("message", onMessage)
+  }, [setMode])
 
   // Document-level listeners active only while in inspect mode.
   // Using the capture phase for click so we intercept before any element handlers fire.
@@ -135,7 +153,23 @@ export function InspectorRoot() {
       }
 
       exitInspect()
-      selectElement(sel)
+
+      if (isSandboxed) {
+        const r = el.getBoundingClientRect()
+        const msg: InspectorSelectMessage = {
+          type: "inspector:select",
+          selection: {
+            ...sel,
+            boundingRect: {
+              x: r.x, y: r.y, width: r.width, height: r.height,
+              top: r.top, right: r.right, bottom: r.bottom, left: r.left,
+            },
+          },
+        }
+        window.parent.postMessage(msg, "*")
+      } else {
+        selectElement(sel)
+      }
     }
 
     const onKeyDown = (e: KeyboardEvent) => {

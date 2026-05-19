@@ -30,5 +30,5 @@ export function useInspectorState() {
     setMode("off")
   }, [])
 
-  return { mode, selection, toggleMode, selectElement, clearSelection, exitInspect }
+  return { mode, selection, toggleMode, selectElement, clearSelection, exitInspect, setMode }
 }

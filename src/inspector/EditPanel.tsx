@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { Dialog } from "@base-ui/react/dialog"
 import { ClassChip } from "./ClassChip"
 import { cn } from "@/lib/utils"
@@ -6,15 +6,17 @@ import type { ComputedStyles, InspectorSelection, UpdatePayload } from "./types"
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-function rgbToHex(rgb: string): string {
-  const m = rgb.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/)
-  if (!m) return "#000000"
-  return (
-    "#" +
-    [m[1], m[2], m[3]]
-      .map((n) => parseInt(n).toString(16).padStart(2, "0"))
-      .join("")
-  )
+const _cvs = document.createElement("canvas")
+_cvs.width = _cvs.height = 1
+const _ctx = _cvs.getContext("2d")!
+
+function anyColorToHex(color: string): string {
+  _ctx.clearRect(0, 0, 1, 1)
+  _ctx.fillStyle = color
+  _ctx.fillRect(0, 0, 1, 1)
+  const [r, g, b, a] = _ctx.getImageData(0, 0, 1, 1).data
+  if (a === 0) return "transparent"
+  return "#" + [r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("")
 }
 
 function basename(p: string) {
@@ -164,7 +166,7 @@ function ColorInput({
   value: string
   onChange: (v: string) => void
 }) {
-  const hex = value.startsWith("#") ? value : rgbToHex(value)
+  const hex = value.startsWith("#") ? value : anyColorToHex(value)
   const isTransparent = value === "transparent" || value === "rgba(0, 0, 0, 0)"
   return (
     <div className="flex items-center gap-2">
@@ -289,6 +291,7 @@ export function EditPanel({ selection, onClose }: EditPanelProps) {
   const [initialText, setInitialText] = useState<string | undefined>()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const domSnapshot = useRef<{ className: string; inlineStyle: string; text: string | null; componentClasses: string[] } | null>(null)
 
   useEffect(() => {
     if (!selection) return
@@ -306,14 +309,69 @@ export function EditPanel({ selection, onClose }: EditPanelProps) {
     // Convert rgb colors to hex for color pickers
     const init: ComputedStyles = {
       ...cs,
-      color: rgbToHex(cs.color),
+      color: anyColorToHex(cs.color),
       backgroundColor: cs.backgroundColor === "rgba(0, 0, 0, 0)"
         ? "transparent"
-        : rgbToHex(cs.backgroundColor),
+        : anyColorToHex(cs.backgroundColor),
     }
     setStyleValues(init)
     setInitialStyles(init)
+
+    // Snapshot original DOM state for live preview reverting
+    const el = document.querySelector(`[data-inspector-id="${selection.meta.inspectorId}"]`) as HTMLElement | null
+    if (el) {
+      const sourceSet = new Set(selection.currentClassName.split(/\s+/).filter(Boolean))
+      const allClasses = (el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean)
+      domSnapshot.current = {
+        className: el.getAttribute("class") ?? "",
+        inlineStyle: el.getAttribute("style") ?? "",
+        text: el.children.length === 0 ? (el.textContent ?? "") : null,
+        componentClasses: allClasses.filter((c) => !sourceSet.has(c)),
+      }
+    }
+
+    return () => {
+      // Revert DOM preview when the panel closes
+      const snap = domSnapshot.current
+      if (!snap) return
+      const target = document.querySelector(`[data-inspector-id="${selection.meta.inspectorId}"]`) as HTMLElement | null
+      if (target) {
+        target.setAttribute("class", snap.className)
+        if (snap.inlineStyle) target.setAttribute("style", snap.inlineStyle)
+        else target.removeAttribute("style")
+        if (snap.text !== null) target.textContent = snap.text
+      }
+      domSnapshot.current = null
+    }
   }, [selection])
+
+  // Live DOM preview — style changes as inline styles, class chip edits via class attr
+  useEffect(() => {
+    if (!selection || !styleValues || !initialStyles || !domSnapshot.current) return
+    const el = document.querySelector(`[data-inspector-id="${selection.meta.inspectorId}"]`) as HTMLElement | null
+    if (!el) return
+
+    // Apply changed ComputedStyles values as inline styles so Tailwind CSS gaps don't matter
+    const cssKeys: (keyof ComputedStyles)[] = [
+      "display", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+      "marginTop", "marginRight", "marginBottom", "marginLeft", "gap",
+      "width", "height", "fontSize", "fontWeight", "color", "backgroundColor",
+      "borderRadius", "opacity",
+    ]
+    for (const key of cssKeys) {
+      if (styleValues[key] !== initialStyles[key]) {
+        el.style[key as unknown as number] = styleValues[key]
+      } else {
+        el.style[key as unknown as number] = ""
+      }
+    }
+
+    // Class chip add/remove — update class attr (these classes already have Tailwind CSS)
+    const { componentClasses } = domSnapshot.current
+    el.setAttribute("class", [...classes, ...componentClasses].join(" "))
+
+    if (domSnapshot.current.text !== null) el.textContent = textValue
+  }, [classes, styleValues, textValue, selection, initialStyles])
 
   const setStyle = (key: keyof ComputedStyles, val: string) => {
     setStyleValues((prev) => prev ? { ...prev, [key]: val } : prev)
@@ -580,8 +638,8 @@ export function EditPanel({ selection, onClose }: EditPanelProps) {
                   </p>
                   <div className="mt-2 flex flex-wrap gap-1">
                     {(selection.computedStyles
-                      ? [] /* already shown via style form */
-                      : []
+                      ? ([] as string[]) /* already shown via style form */
+                      : ([] as string[])
                     ).concat(
                       /* show the merged DOM classes read-only */
                       (document.querySelector(`[data-inspector-id="${selection.meta.inspectorId}"]`)

@@ -60,7 +60,11 @@ export function inspectorPlugin(): Plugin {
 
             if (!filePath.startsWith(root)) {
               res.statusCode = 403
-              res.end(JSON.stringify({ error: "Access denied: path is outside project root" }))
+              res.end(
+                JSON.stringify({
+                  error: "Access denied: path is outside project root",
+                })
+              )
               return
             }
 
@@ -101,7 +105,11 @@ export function inspectorPlugin(): Plugin {
 
                 if (!payload.sourceFile.startsWith(root)) {
                   res.statusCode = 403
-                  res.end(JSON.stringify({ error: "Access denied: path is outside project root" }))
+                  res.end(
+                    JSON.stringify({
+                      error: "Access denied: path is outside project root",
+                    })
+                  )
                   return
                 }
 
