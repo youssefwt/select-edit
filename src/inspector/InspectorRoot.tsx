@@ -1,4 +1,4 @@
-import { useEffect } from "react"
+import { useEffect, useRef } from "react"
 import { cn } from "@/lib/utils"
 import { InspectorOverlay } from "./InspectorOverlay"
 import { EditPanel } from "./EditPanel"
@@ -11,12 +11,20 @@ const isSandboxed =
   window !== window.parent ||
   new URLSearchParams(window.location.search).has("sandbox")
 
-function findInspectorEl(target: EventTarget | null): Element | null {
-  let el = target as Element | null
-  while (el && !el.getAttribute("data-inspector-id")) {
-    el = el.parentElement
+// Uses elementsFromPoint to find the topmost app element under the cursor,
+// then walks up to the nearest ancestor stamped with data-inspector-id by the Babel plugin.
+function findInspectorElAt(x: number, y: number, captureOverlay: Element): Element | null {
+  for (const el of document.elementsFromPoint(x, y)) {
+    if (el === captureOverlay) continue
+    if (el.closest("[data-inspector-ui]")) return null
+    let target: Element | null = el
+    while (target) {
+      if (target.hasAttribute("data-inspector-id")) return target
+      target = target.parentElement
+    }
+    return null
   }
-  return el
+  return null
 }
 
 function captureComputedStyles(el: Element): ComputedStyles {
@@ -47,7 +55,19 @@ export function InspectorRoot() {
   const { mode, selection, toggleMode, selectElement, clearSelection, exitInspect, setMode } =
     useInspectorState()
   const { hover, updateHover, clearHover } = useHighlight()
+  const selectedElRef = useRef<Element | null>(null)
+  const captureOverlayRef = useRef<HTMLDivElement | null>(null)
   useDraftPreview(isSandboxed)
+
+  // Inject the selection outline rule once. CSS attribute avoids touching el.style,
+  // so EditPanel's style snapshot stays clean. transition:none prevents transition-all
+  // on the element from animating the outline appearing.
+  useEffect(() => {
+    const style = document.createElement("style")
+    style.textContent = "[data-inspector-selected]{outline:2px solid #3b82f6 !important;outline-offset:2px !important;transition:none !important;}"
+    document.head.appendChild(style)
+    return () => { document.head.removeChild(style) }
+  }, [])
 
   // When sandboxed, the parent drives inspect mode via postMessage.
   useEffect(() => {
@@ -61,25 +81,32 @@ export function InspectorRoot() {
     return () => window.removeEventListener("message", onMessage)
   }, [setMode])
 
-  // Document-level listeners active only while in inspect mode.
-  // Using the capture phase for click so we intercept before any element handlers fire.
   useEffect(() => {
     if (mode !== "inspect") return
+    const overlay = captureOverlayRef.current
+    if (!overlay) return
+
+    let rafId = 0
+    let pendingX = 0
+    let pendingY = 0
 
     const onMouseMove = (e: MouseEvent) => {
-      const el = findInspectorEl(e.target)
-      if (!el) {
-        clearHover()
-        return
-      }
-      updateHover(el)
+      pendingX = e.clientX
+      pendingY = e.clientY
+      if (rafId) return
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        const el = findInspectorElAt(pendingX, pendingY, overlay)
+        if (!el) { clearHover(); return }
+        updateHover(el)
+      })
     }
 
+    const onMouseLeave = () => clearHover()
+
     const onClick = (e: MouseEvent) => {
-      const el = findInspectorEl(e.target)
+      const el = findInspectorElAt(e.clientX, e.clientY, overlay)
       if (!el) return
-      e.preventDefault()
-      e.stopPropagation()
 
       // Call-site info — data-inspector-* may be overwritten by a {...props} spread,
       // so it ends up reflecting the outermost call-site (e.g. <Button> in App.tsx).
@@ -103,12 +130,10 @@ export function InspectorRoot() {
         !hasSourceClass && (el.getAttribute("class") ?? "").trim().length > 0
 
       // Component classes = all DOM classes that are NOT in the call-site className.
-      // These come from the component's own cn()/cva() internals.
       const callSiteSet = new Set(currentClassName.split(/\s+/).filter(Boolean))
       const allDomClasses = (el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean)
       const componentClasses = allDomClasses.filter((c) => !callSiteSet.has(c))
 
-      // Whether the component element differs from the call site
       const hasDistinctComponent = compId != null && compId !== callSiteId
 
       const currentAttributes: Record<string, string> = {}
@@ -120,7 +145,6 @@ export function InspectorRoot() {
         currentAttributes[attr.name] = attr.value
       }
 
-      // Direct text content — only when the element has no element children
       const directText =
         el.children.length === 0 && (el.textContent ?? "").trim().length > 0
           ? el.textContent!.trim()
@@ -168,6 +192,8 @@ export function InspectorRoot() {
         }
         window.parent.postMessage(msg, "*")
       } else {
+        el.setAttribute("data-inspector-selected", "")
+        selectedElRef.current = el
         selectElement(sel)
       }
     }
@@ -176,23 +202,32 @@ export function InspectorRoot() {
       if (e.key === "Escape") toggleMode()
     }
 
-    // Inject a style tag to force crosshair cursor on every element
-    const styleEl = document.createElement("style")
-    styleEl.textContent = "* { cursor: crosshair !important; }"
-    document.head.appendChild(styleEl)
-
-    document.addEventListener("mousemove", onMouseMove)
-    document.addEventListener("click", onClick, { capture: true })
-    document.addEventListener("keydown", onKeyDown)
+    overlay.addEventListener("mousemove", onMouseMove)
+    overlay.addEventListener("mouseleave", onMouseLeave)
+    overlay.addEventListener("click", onClick)
+    window.addEventListener("keydown", onKeyDown)
 
     return () => {
-      document.removeEventListener("mousemove", onMouseMove)
-      document.removeEventListener("click", onClick, { capture: true })
-      document.removeEventListener("keydown", onKeyDown)
-      document.head.removeChild(styleEl)
+      cancelAnimationFrame(rafId)
+      overlay.removeEventListener("mousemove", onMouseMove)
+      overlay.removeEventListener("mouseleave", onMouseLeave)
+      overlay.removeEventListener("click", onClick)
+      window.removeEventListener("keydown", onKeyDown)
       clearHover()
     }
   }, [mode, toggleMode, selectElement, exitInspect, updateHover, clearHover])
+
+  // When selection clears, remove the outline stamp.
+  // Running as an effect (not inline in onClose) ensures EditPanel's own
+  // cleanup effect runs first and can still find the element by data-inspector-id.
+  useEffect(() => {
+    if (selection !== null) return
+    const el = selectedElRef.current
+    if (el) {
+      el.removeAttribute("data-inspector-selected")
+      selectedElRef.current = null
+    }
+  }, [selection])
 
   // Alt+I toggle when NOT in inspect mode (Escape is handled above when active)
   useEffect(() => {
@@ -209,11 +244,18 @@ export function InspectorRoot() {
 
   return (
     <>
+      {mode === "inspect" && (
+        <div
+          ref={captureOverlayRef}
+          data-inspector-ui
+          style={{ position: "fixed", inset: 0, zIndex: 9989, cursor: "crosshair" }}
+        />
+      )}
       <InspectorOverlay hover={mode === "inspect" ? hover : null} />
       <EditPanel selection={selection} onClose={clearSelection} />
 
-      {/* Toggle button — bottom-left so it never overlaps the right-side panel */}
       <button
+        data-inspector-ui
         type="button"
         onClick={toggleMode}
         title={mode === "inspect" ? "Exit Inspect (Alt+I or Esc)" : "Inspect Element (Alt+I)"}
