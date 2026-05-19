@@ -4,20 +4,10 @@ import type { InspectorDraftMessage, InspectorApplyMessage, InspectorRevertMessa
 interface DOMSnapshot {
   className: string
   text: string | null
-  componentClasses: string[]
 }
 
-function getComponentClasses(el: Element): string[] {
-  const sourceClass = el.getAttribute("data-source-class") ?? ""
-  const sourceSet = new Set(sourceClass.split(/\s+/).filter(Boolean))
-  const allClasses = (el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean)
-  return allClasses.filter((c) => !sourceSet.has(c))
-}
-
-function applyToDOM(el: Element, snapshot: DOMSnapshot, className: string, text: string | undefined) {
-  const merged = [...className.split(/\s+/).filter(Boolean), ...snapshot.componentClasses]
-    .join(" ")
-  el.setAttribute("class", merged)
+function applyToDOM(el: Element, className: string, text: string | undefined) {
+  el.setAttribute("class", className)
   if (text !== undefined && el.children.length === 0) {
     el.textContent = text
   }
@@ -42,11 +32,10 @@ export function useDraftPreview(enabled: boolean) {
           snapshots.current.set(inspectorId, {
             className: el.getAttribute("class") ?? "",
             text: el.children.length === 0 ? (el.textContent ?? "") : null,
-            componentClasses: getComponentClasses(el),
           })
         }
 
-        applyToDOM(el, snapshots.current.get(inspectorId)!, className, text)
+        applyToDOM(el, className, text)
         return
       }
 

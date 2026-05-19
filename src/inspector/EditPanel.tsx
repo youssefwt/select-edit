@@ -291,7 +291,7 @@ export function EditPanel({ selection, onClose }: EditPanelProps) {
   const [initialText, setInitialText] = useState<string | undefined>()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const domSnapshot = useRef<{ className: string; inlineStyle: string; text: string | null; componentClasses: string[] } | null>(null)
+  const domSnapshot = useRef<{ className: string; inlineStyle: string; text: string | null } | null>(null)
 
   useEffect(() => {
     if (!selection) return
@@ -320,13 +320,10 @@ export function EditPanel({ selection, onClose }: EditPanelProps) {
     // Snapshot original DOM state for live preview reverting
     const el = document.querySelector(`[data-inspector-id="${selection.meta.inspectorId}"]`) as HTMLElement | null
     if (el) {
-      const sourceSet = new Set(selection.currentClassName.split(/\s+/).filter(Boolean))
-      const allClasses = (el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean)
       domSnapshot.current = {
         className: el.getAttribute("class") ?? "",
         inlineStyle: el.getAttribute("style") ?? "",
         text: el.children.length === 0 ? (el.textContent ?? "") : null,
-        componentClasses: allClasses.filter((c) => !sourceSet.has(c)),
       }
     }
 
@@ -366,11 +363,10 @@ export function EditPanel({ selection, onClose }: EditPanelProps) {
       }
     }
 
-    // Class chip add/remove — update class attr (these classes already have Tailwind CSS)
-    const { componentClasses } = domSnapshot.current
-    el.setAttribute("class", [...classes, ...componentClasses].join(" "))
+    const newClass = classes.join(" ")
+    if (el.getAttribute("class") !== newClass) el.setAttribute("class", newClass)
 
-    if (domSnapshot.current.text !== null) el.textContent = textValue
+    if (domSnapshot.current.text !== null && el.textContent !== textValue) el.textContent = textValue
   }, [classes, styleValues, textValue, selection, initialStyles])
 
   const setStyle = (key: keyof ComputedStyles, val: string) => {
@@ -569,148 +565,50 @@ export function EditPanel({ selection, onClose }: EditPanelProps) {
               </div>
             )}
 
-            {/* ── Component classes ── */}
-            {selection && selection.componentClasses.length > 0 && (
-              <div className="space-y-2">
-                <div className="flex items-baseline gap-1.5">
-                  <SectionHeader>Component classes</SectionHeader>
-                  {selection.componentMeta && (
-                    <span className="text-[10px] text-muted-foreground font-mono">
-                      {basename(selection.componentMeta.sourceFile)}:{selection.componentMeta.sourceLine}
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Click any class to copy it into the call-site section where you can edit or override it.
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {selection.componentClasses.map((cls) => {
-                    const alreadyOverriding = classes.includes(cls)
-                    return (
-                      <button
-                        key={cls}
-                        type="button"
-                        disabled={alreadyOverriding}
-                        onClick={() => {
-                          if (!alreadyOverriding) setClasses((prev) => [...prev, cls])
-                        }}
-                        title={alreadyOverriding ? "Already in call-site classes" : `Copy "${cls}" to call-site classes`}
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded px-1.5 py-0.5",
-                          "text-xs font-mono border transition-colors",
-                          alreadyOverriding
-                            ? "bg-muted text-muted-foreground border-border opacity-40 cursor-default"
-                            : "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-300 dark:border-blue-800 dark:hover:bg-blue-900 cursor-pointer",
-                        )}
-                      >
-                        {cls}
-                        {!alreadyOverriding && (
-                          <span className="text-[10px] opacity-60">↑</span>
-                        )}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* ── Call-site classes ── */}
+            {/* ── Classes ── */}
             <div className="space-y-2">
               <div className="flex items-baseline gap-1.5">
-                <SectionHeader>Call-site classes</SectionHeader>
+                <SectionHeader>Classes</SectionHeader>
                 <span className="text-[10px] text-muted-foreground font-mono">
                   {selection ? basename(selection.meta.sourceFile) : ""}:{selection?.meta.sourceLine}
                 </span>
               </div>
-
-              {selection?.isDynamicClassName ? (
-                <div className={cn(
-                  "rounded border border-amber-200 bg-amber-50 px-3 py-2",
-                  "dark:border-amber-800 dark:bg-amber-950",
-                )}>
-                  <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                    Dynamic className detected
-                  </p>
-                  <p className="mt-0.5 text-xs text-amber-600 dark:text-amber-500">
-                    This element uses <code className="font-mono">cn()</code> or{" "}
-                    <code className="font-mono">cva()</code>. Edit the source file directly
-                    to change its classes. Computed classes shown for reference only.
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {(selection.computedStyles
-                      ? ([] as string[]) /* already shown via style form */
-                      : ([] as string[])
-                    ).concat(
-                      /* show the merged DOM classes read-only */
-                      (document.querySelector(`[data-inspector-id="${selection.meta.inspectorId}"]`)
-                        ?.getAttribute("class") ?? "")
-                        .split(/\s+/)
-                        .filter(Boolean),
-                    ).map((cls) => (
-                      <span
-                        key={cls}
-                        className="inline-flex rounded bg-muted px-1.5 py-0.5 text-xs font-mono text-muted-foreground border border-border"
-                      >
-                        {cls}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="flex flex-wrap gap-1.5 min-h-8">
-                    {classes.length > 0 ? (
-                      classes.map((cls) => (
-                        <ClassChip key={cls} cls={cls} onRemove={handleRemoveClass} />
-                      ))
-                    ) : (
-                      <span className="text-xs text-muted-foreground italic">No classes</span>
-                    )}
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={newClassInput}
-                      onChange={(e) => setNewClassInput(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddClass() } }}
-                      placeholder="Add class…"
-                      className={cn(
-                        "flex-1 rounded border border-border bg-muted px-2.5 py-1.5",
-                        "text-xs font-mono text-foreground placeholder:text-muted-foreground",
-                        "outline-none focus:ring-1 focus:ring-ring",
-                      )}
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddClass}
-                      disabled={!newClassInput.trim()}
-                      className={cn(
-                        "rounded px-2.5 py-1.5 text-xs font-medium border border-border bg-muted",
-                        "hover:bg-primary hover:text-primary-foreground hover:border-primary",
-                        "disabled:opacity-40 disabled:cursor-not-allowed transition-colors",
-                      )}
-                    >
-                      Add
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-
-            {/* ── Attributes (read-only) ── */}
-            {selection && Object.keys(selection.currentAttributes).length > 0 && (
-              <div className="space-y-2">
-                <SectionHeader>Attributes</SectionHeader>
-                <ul className="space-y-1">
-                  {Object.entries(selection.currentAttributes).map(([k, v]) => (
-                    <li key={k} className="flex gap-2 text-xs">
-                      <span className="font-mono text-muted-foreground shrink-0">{k}:</span>
-                      <span className="font-mono text-foreground break-all">{v}</span>
-                    </li>
-                  ))}
-                </ul>
+              <div className="flex flex-wrap gap-1.5 min-h-8">
+                {classes.length > 0 ? (
+                  classes.map((cls) => (
+                    <ClassChip key={cls} cls={cls} onRemove={handleRemoveClass} />
+                  ))
+                ) : (
+                  <span className="text-xs text-muted-foreground italic">No classes</span>
+                )}
               </div>
-            )}
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newClassInput}
+                  onChange={(e) => setNewClassInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddClass() } }}
+                  placeholder="Add class…"
+                  className={cn(
+                    "flex-1 rounded border border-border bg-muted px-2.5 py-1.5",
+                    "text-xs font-mono text-foreground placeholder:text-muted-foreground",
+                    "outline-none focus:ring-1 focus:ring-ring",
+                  )}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddClass}
+                  disabled={!newClassInput.trim()}
+                  className={cn(
+                    "rounded px-2.5 py-1.5 text-xs font-medium border border-border bg-muted",
+                    "hover:bg-primary hover:text-primary-foreground hover:border-primary",
+                    "disabled:opacity-40 disabled:cursor-not-allowed transition-colors",
+                  )}
+                >
+                  Add
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* Footer */}
@@ -728,8 +626,7 @@ export function EditPanel({ selection, onClose }: EditPanelProps) {
               <button
                 type="button"
                 onClick={handleApply}
-                disabled={saving || !!selection?.isDynamicClassName}
-                title={selection?.isDynamicClassName ? "Cannot apply: dynamic className" : undefined}
+                disabled={saving}
                 className={cn(
                   "rounded px-3 py-1.5 text-xs font-medium",
                   "bg-primary text-primary-foreground",

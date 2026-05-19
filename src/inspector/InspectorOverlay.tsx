@@ -8,8 +8,6 @@ interface InspectorOverlayProps {
 export function InspectorOverlay({ hover }: InspectorOverlayProps) {
   if (!hover) return null
 
-  const filename = hover.meta.sourceFile.split("/").at(-1) ?? ""
-
   return (
     <div
       style={{
@@ -40,7 +38,7 @@ export function InspectorOverlay({ hover }: InspectorOverlayProps) {
           whiteSpace: "nowrap",
         }}
       >
-        {"<"}{hover.meta.tagName}{">"} {filename}:{hover.meta.sourceLine}
+        {"<"}{hover.tagName}{">"}
       </span>
     </div>
   )
